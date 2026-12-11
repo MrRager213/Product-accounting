@@ -52,6 +52,7 @@ class InventoryServiceTests(unittest.TestCase):
         })
 
     def tearDown(self):
+        self.repository.close()
         self.temp_dir.cleanup()
 
     def test_write_off_updates_stock_and_records_audit_entry(self):
@@ -80,8 +81,33 @@ class InventoryServiceTests(unittest.TestCase):
     def test_batch_and_write_off_survive_repository_reopen(self):
         self.service.write_off(self.batch.id, "0.25", "used")
         reopened = InventoryService(SQLiteInventoryRepository(self.database))
+        self.addCleanup(reopened.repository.close)
         self.assertEqual(reopened.snapshot()["batches"][0]["quantity"], 1.75)
         self.assertEqual(len(reopened.snapshot()["activity"]), 1)
+
+    def test_editing_batch_updates_location_and_preserves_batch_identity(self):
+        freezer = self.service.add_location("Морозилка", "freezer")
+        self.service.update_batch(self.batch.id, {
+            "product_name": "Молоко без лактозы",
+            "category": "Молочные продукты",
+            "quantity": "1.5",
+            "unit": "л",
+            "location_id": freezer.id,
+            "received_at": "2026-12-01",
+            "expires_at": "2026-12-12",
+        })
+
+        updated = self.repository.get_batch(self.batch.id)
+
+        self.assertEqual(updated["id"], self.batch.id)
+        self.assertEqual(updated["product_name"], "Молоко без лактозы")
+        self.assertEqual(updated["quantity"], 1.5)
+        self.assertEqual(updated["location_id"], freezer.id)
+
+    def test_cannot_edit_a_depleted_batch(self):
+        self.service.write_off(self.batch.id, 2, "used")
+        with self.assertRaisesRegex(ValueError, "Активная партия не найдена"):
+            self.service.update_batch(self.batch.id, {})
 
 
 class InventoryWebTests(unittest.TestCase):
@@ -100,6 +126,7 @@ class InventoryWebTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
+        self.service.repository.close()
         self.temp_dir.cleanup()
 
     def test_dashboard_and_inventory_render_and_filter(self):
@@ -118,6 +145,13 @@ class InventoryWebTests(unittest.TestCase):
         ):
             page = self.opener.open(self.base_url + path).read().decode()
             self.assertIn(expected, page)
+        batch = self.service.snapshot()["batches"][0]
+        edit_page = self.opener.open(self.base_url + f"/batches/edit?id={batch['id']}").read().decode()
+        self.assertIn("Редактировать партию", edit_page)
+        self.assertIn(batch["product_name"], edit_page)
+        history_page = self.opener.open(self.base_url + "/history").read().decode()
+        self.assertIn("История списаний", history_page)
+        self.assertIn("История пока пуста", history_page)
 
     def test_batch_form_rejects_expiry_before_received_date(self):
         payload = urlencode({
@@ -174,6 +208,37 @@ class InventoryWebTests(unittest.TestCase):
         )
         self.assertEqual(remaining["quantity"], 3)
         self.assertEqual(self.service.snapshot()["activity"], [])
+
+    def test_history_route_paginates_all_write_off_records(self):
+        batch = next(item for item in self.service.snapshot()["batches"] if item["product_name"] == "Авокадо")
+        for _ in range(31):
+            self.service.write_off(batch["id"], "0.01", "used")
+
+        page = self.opener.open(self.base_url + "/history?page=2").read().decode()
+
+        self.assertIn("Страница 2 из 2", page)
+        self.assertIn("Всего записей: 31", page)
+
+    def test_batch_edit_web_flow_can_move_batch_to_another_location(self):
+        batch = next(item for item in self.service.snapshot()["batches"] if item["product_name"] == "Авокадо")
+        freezer = next(item for item in self.service.snapshot()["locations"] if item["type"] == "freezer")
+        payload = urlencode({
+            "batch_id": batch["id"],
+            "product_name": batch["product_name"],
+            "category": batch["category"],
+            "quantity": str(batch["quantity"]),
+            "unit": batch["unit"],
+            "location_id": freezer["id"],
+            "received_at": batch["received_at"],
+            "expires_at": batch["expires_at"],
+        }).encode()
+        request = Request(self.base_url + "/batches/update", data=payload, method="POST")
+
+        response = self.opener.open(request)
+
+        self.assertIn("Изменения партии сохранены", response.read().decode())
+        updated = self.service.repository.get_batch(batch["id"])
+        self.assertEqual(updated["location_id"], freezer["id"])
 
 
 if __name__ == "__main__":

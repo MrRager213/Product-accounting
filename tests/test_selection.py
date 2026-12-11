@@ -18,6 +18,7 @@ class ProductSelectionTests(unittest.TestCase):
         self.selection = ProductSelectionService(self.repository)
 
     def tearDown(self):
+        self.repository.close()
         self.temp_dir.cleanup()
 
     def add_batch(self, name, quantity, unit, days_left):

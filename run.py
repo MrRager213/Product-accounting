@@ -2,8 +2,7 @@ from pathlib import Path
 import threading
 import webbrowser
 
-from freshstock.repository import SQLiteInventoryRepository
-from freshstock.service import InventoryService
+from freshstock.factory import InventoryServiceFactory
 from freshstock.web import create_server
 
 
@@ -12,7 +11,7 @@ DATABASE = ROOT / "data" / "inventory.sqlite3"
 
 
 def main() -> None:
-    service = InventoryService(SQLiteInventoryRepository(DATABASE))
+    service = InventoryServiceFactory.create(DATABASE)
     service.seed_demo_data()
     server = create_server(("127.0.0.1", 8000), service, ROOT)
     address = "http://127.0.0.1:8000"
@@ -26,6 +25,7 @@ def main() -> None:
         print("\nServer stopped.")
     finally:
         server.server_close()
+        service.repository.close()
 
 
 if __name__ == "__main__":

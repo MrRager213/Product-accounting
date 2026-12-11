@@ -1,6 +1,6 @@
 from datetime import date, timedelta
-import sqlite3
 
+from sqlalchemy.exc import IntegrityError
 from freshstock.domain import (
     LOCATION_TYPES,
     WRITE_OFF_REASONS,
@@ -26,7 +26,7 @@ class InventoryService:
         location = StorageLocation.create(name, location_type)
         try:
             self.repository.add_location(location)
-        except sqlite3.IntegrityError as error:
+        except IntegrityError as error:
             raise ValueError("Место с таким названием уже существует.") from error
         return location
 
@@ -51,6 +51,25 @@ class InventoryService:
         if not self.repository.location_exists(batch.location_id):
             raise ValueError("Выбранное место хранения не найдено.")
         self.repository.add_batch(batch)
+        return batch
+
+    def update_batch(self, batch_id, values):
+        if not self.repository.get_batch(batch_id):
+            raise ValueError("Активная партия не найдена. Обновите список запасов.")
+        batch = ProductBatch.create(
+            product_name=values.get("product_name", ""),
+            category=values.get("category", ""),
+            quantity=values.get("quantity", ""),
+            unit=values.get("unit", ""),
+            location_id=values.get("location_id", ""),
+            received_at=values.get("received_at", ""),
+            expires_at=values.get("expires_at", ""),
+            identifier=batch_id,
+        )
+        if not self.repository.location_exists(batch.location_id):
+            raise ValueError("Выбранное место хранения не найдено.")
+        if not self.repository.update_batch(batch):
+            raise ValueError("Партия изменилась или была списана. Обновите список запасов.")
         return batch
 
     def write_off(self, batch_id, quantity, reason):

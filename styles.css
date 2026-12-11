@@ -133,6 +133,7 @@ h1 { margin-bottom: 7px; font-family: "Manrope", "Segoe UI", sans-serif; font-si
 .activity-copy strong { font-size: 10px; }
 .activity-copy small { margin-top: 2px; color: #9aa39d; font-size: 9px; }
 .activity-amount { color: #a35750; font-size: 10px; font-weight: 700; }
+.activity-panel .panel-heading .text-button { align-self: flex-start; }
 .empty-inline { display: flex; align-items: center; gap: 10px; min-height: 72px; color: #929d95; font-size: 11px; }
 .empty-inline strong, .empty-inline small { display: block; }
 .empty-inline strong { color: #5f6b63; font-size: 11px; }
@@ -163,6 +164,8 @@ th:first-child, td:first-child { padding-left: 17px; }
 .table-location { color: #77837a; }
 .row-action { padding: 6px 9px; border: 1px solid #e4ebe5; border-radius: 5px; background: #fff; color: #52775d; font-size: 9px; font-weight: 700; }
 .row-action:hover { border-color: #b9cfbe; background: #f6faf6; }
+.batch-actions { display: flex; align-items: center; gap: 6px; }
+.batch-actions .row-action { text-decoration: none; }
 .table-footnote { margin: 10px 2px; color: #9ba49e; font-size: 10px; }
 .empty-state { min-height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 22px; text-align: center; }
 .empty-state.hidden, .hidden { display: none !important; }
@@ -196,6 +199,16 @@ th:first-child, td:first-child { padding-left: 17px; }
 .quantity-row { grid-template-columns: 1fr .8fr; }
 .form-error { min-height: 15px; margin: -4px 0 7px; color: #b44f4c; font-size: 10px; line-height: 1.45; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; padding-top: 5px; }
+.history-panel { padding: 8px 20px; }
+.history-row { display: flex; min-height: 60px; align-items: center; gap: 12px; border-bottom: 1px solid #f0f2f0; }
+.history-row:last-child { border-bottom: 0; }
+.history-row .activity-copy { min-width: 0; }
+.history-row .activity-copy strong { font-size: 11px; }
+.history-row .activity-copy small { font-size: 9px; }
+.history-row .activity-amount { white-space: nowrap; }
+.pagination { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 18px 0; }
+.pagination > span { color: #7d8981; font-size: 10px; }
+.disabled-control { cursor: not-allowed; opacity: .48; }
 .notice-wrap:empty { display: none; }
 .notice { margin: 14px 0 -12px; padding: 10px 13px; border: 1px solid #dcebdd; border-radius: 7px; background: #f0f8f0; color: #42734e; font-size: 11px; }
 .form-panel { width: min(620px, 100%); padding: 23px; }
@@ -298,6 +311,8 @@ th:first-child, td:first-child { padding-left: 17px; }
   .allocation-row { gap: 7px; }
   .allocation-row .status-pill { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
   .expiry-panel, .locations-panel, .activity-panel { padding: 15px 13px; }
+  .history-panel { padding: 5px 13px; }
+  .pagination { gap: 8px; }
   .panel-heading h2 { font-size: 13px; }
   .panel-heading p { font-size: 9px; }
   .expiry-row { flex-wrap: wrap; padding: 8px 0; }

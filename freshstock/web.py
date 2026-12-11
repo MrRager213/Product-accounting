@@ -124,7 +124,8 @@ def _overview(snapshot):
         + '<p>Организуйте продукты по зонам</p></div><a class="icon-button" href="/locations/new" aria-label="Добавить место хранения">＋</a></div>'
         + location_html + '<a class="location-link" href="/locations">Управление хранением →</a></section></div>'
         + '<section class="panel activity-panel"><div class="panel-heading"><div><h2>Недавние списания</h2>'
-        + '<p>История изменений остатков</p></div></div>' + activity_html + '</section>'
+        + '<p>История изменений остатков</p></div><a class="text-button" href="/history">Вся история →</a></div>'
+        + activity_html + '</section>'
     )
 
 
@@ -164,13 +165,14 @@ def _inventory(snapshot, query=None, error=""):
         f'<td><strong class="quantity-value">{_quantity(batch["quantity"])} <span>{_e(batch["unit"])}</span></strong></td>'
         f'<td><span class="table-location">{_e(batch["location_name"])}</span></td>'
         f'<td>{_status(batch)}</td>'
-        f'<td><details class="writeoff-details"><summary>Списать</summary>'
+        f'<td><div class="batch-actions"><a class="row-action" href="/batches/edit?id={quote(batch["id"])}">Изменить</a>'
+        f'<details class="writeoff-details"><summary>Списать</summary>'
         f'<form method="post" action="/write-off" class="writeoff-form">'
         f'<input type="hidden" name="batch_id" value="{_e(batch["id"])}">'
         f'<label>Количество<input type="number" name="quantity" min="0.01" max="{_quantity(batch["quantity"])}" step="0.01" value="{_quantity(batch["quantity"])}" required></label>'
         '<label>Причина<select name="reason">'
         + "".join(f'<option value="{key}">{label}</option>' for key, label in WRITE_OFF_REASONS.items())
-        + '</select></label><button class="button button-danger button-small" type="submit">Подтвердить</button></form></details></td></tr>'
+        + '</select></label><button class="button button-danger button-small" type="submit">Подтвердить</button></form></details></div></td></tr>'
         for batch in filtered
     )
     if error:
@@ -203,6 +205,41 @@ def _inventory(snapshot, query=None, error=""):
         + '<button class="button button-secondary button-small" type="submit">Фильтровать</button></form>'
         + f'<div class="panel inventory-panel">{table_html}</div>'
         + f'<p class="table-footnote">Показано {len(filtered)} из {len(batches)} активных партий</p>'
+    )
+
+
+def _history(activities, page, page_count, total):
+    rows = "".join(
+        '<div class="history-row"><span class="activity-icon">↘</span>'
+        f'<div class="activity-copy"><strong>{_e(item["product_name"])}</strong>'
+        f'<small>{WRITE_OFF_REASONS[item["reason"]]} · {_e(item["created_at"])}</small></div>'
+        f'<span class="activity-amount">−{_quantity(item["quantity"])} {_e(item["unit"])}</span></div>'
+        for item in activities
+    )
+    if not rows:
+        rows = (
+            '<div class="empty-state"><span class="empty-icon">↘</span>'
+            '<strong>История пока пуста</strong>'
+            '<p>Здесь появятся записи, когда вы спишете продукт.</p>'
+            '<a class="button button-primary button-small" href="/inventory">Перейти к запасам</a></div>'
+        )
+    pagination = ""
+    if page_count > 1:
+        previous_link = (
+            f'<a class="button button-secondary button-small" href="/history?page={page - 1}">← Назад</a>'
+            if page > 1 else '<span class="button button-secondary button-small disabled-control">← Назад</span>'
+        )
+        next_link = (
+            f'<a class="button button-secondary button-small" href="/history?page={page + 1}">Дальше →</a>'
+            if page < page_count else '<span class="button button-secondary button-small disabled-control">Дальше →</span>'
+        )
+        pagination = (
+            f'<div class="pagination">{previous_link}<span>Страница {page} из {page_count}</span>{next_link}</div>'
+        )
+    return (
+        _page_heading("ЖУРНАЛ ОПЕРАЦИЙ", "История списаний", "Записи о продуктах, которые были использованы или списаны.")
+        + f'<section class="panel history-panel">{rows}</section>{pagination}'
+        + f'<p class="table-footnote">Всего записей: {total}</p>'
     )
 
 
@@ -364,7 +401,7 @@ def _location_form(error="", values=None):
     )
 
 
-def _batch_form(snapshot, error="", values=None):
+def _batch_form(snapshot, error="", values=None, batch_id=""):
     values = values or {}
     if not snapshot["locations"]:
         return (
@@ -387,10 +424,20 @@ def _batch_form(snapshot, error="", values=None):
         f'<option {"selected" if values.get("unit") == unit else ""}>{unit}</option>'
         for unit in units
     )
+    if values.get("category") and values["category"] not in categories:
+        category_options = f'<option selected>{_e(values["category"])}</option>' + category_options
+    if values.get("unit") and values["unit"] not in units:
+        unit_options = f'<option selected>{_e(values["unit"])}</option>' + unit_options
     today = date.today().isoformat()
+    is_edit = bool(batch_id)
+    form_action = "/batches/update" if is_edit else "/batches/create"
+    heading = "Редактировать партию" if is_edit else "Добавить партию"
+    description = "Обновите данные партии или переместите её в другое место хранения." if is_edit else "Запишите продукт, остаток и срок годности."
+    submit_label = "Сохранить изменения" if is_edit else "Сохранить партию"
+    hidden_id = f'<input type="hidden" name="batch_id" value="{_e(batch_id)}">' if is_edit else ""
     return (
-        _page_heading("НОВАЯ ПОСТАВКА", "Добавить партию", "Запишите продукт, остаток и срок годности.")
-        + '<section class="panel form-panel"><form method="post" action="/batches/create">'
+        _page_heading("УЧЁТ ПАРТИИ", heading, description)
+        + f'<section class="panel form-panel"><form method="post" action="{form_action}">{hidden_id}'
         + f'<label class="field-label">Название продукта<input name="product_name" required maxlength="80" value="{_e(values.get("product_name", ""))}" placeholder="Например, Молоко"></label>'
         + '<div class="form-row"><label class="field-label">Категория<select name="category">'
         + category_options + '</select></label><label class="field-label">Место хранения<select name="location_id" required>'
@@ -402,7 +449,7 @@ def _batch_form(snapshot, error="", values=None):
         + f'value="{_e(values.get("expires_at", today))}"></label></div>'
         + (f'<p class="form-error" role="alert">{_e(error)}</p>' if error else "")
         + '<div class="form-actions"><a class="button button-secondary" href="/inventory">Отмена</a>'
-        + '<button class="button button-primary" type="submit">Сохранить партию</button></div></form></section>'
+        + f'<button class="button button-primary" type="submit">{submit_label}</button></div></form></section>'
     )
 
 
@@ -417,6 +464,7 @@ BASE_TEMPLATE = Template("""<!doctype html>
 <a class="nav-link $overview_active" href="/"><span class="nav-icon">⌂</span>Обзор</a>
 <a class="nav-link $inventory_active" href="/inventory"><span class="nav-icon">▤</span>Запасы<span class="nav-count">$batch_count</span></a>
 <a class="nav-link $selection_active" href="/selection"><span class="nav-icon">✳</span>Подбор</a>
+<a class="nav-link $history_active" href="/history"><span class="nav-icon">◷</span>История</a>
 <a class="nav-link $locations_active" href="/locations"><span class="nav-icon">▦</span>Хранение</a></nav>
 <div class="sidebar-bottom"><div class="sidebar-tip"><span class="tip-icon">✳</span><strong>Меньше потерь</strong><p>Следите за сроками, чтобы продукты использовались вовремя.</p></div>
 <div class="profile"><div class="avatar">Д</div><div><strong>Домашняя кухня</strong><small>Личный склад</small></div><span class="profile-dots">···</span></div></div></aside>
@@ -443,6 +491,7 @@ class FreshStockHandler(BaseHTTPRequestHandler):
             overview_active="active" if title == "Обзор" else "",
             inventory_active="active" if title == "Запасы" else "",
             selection_active="active" if title == "Подбор" else "",
+            history_active="active" if title == "История списаний" else "",
             locations_active="active" if title in ("Хранение", "Места хранения") else "",
             batch_count=len(snapshot["batches"]),
             today=_e(date.today().strftime("%d.%m.%Y")),
@@ -497,12 +546,38 @@ class FreshStockHandler(BaseHTTPRequestHandler):
                 "Подбор",
                 notice=notice,
             )
+        elif parts.path == "/history":
+            page_size = 30
+            total = self.service.repository.count_activity()
+            page_count = max(1, (total + page_size - 1) // page_size)
+            try:
+                page = int(query.get("page", "1"))
+            except ValueError:
+                page = 1
+            page = min(max(page, 1), page_count)
+            activities = self.service.repository.list_activity(
+                limit=page_size,
+                offset=(page - 1) * page_size,
+            )
+            self._render(_history(activities, page, page_count, total), "История списаний", notice=notice)
         elif parts.path == "/locations":
             snapshot = self.service.snapshot()
             snapshot["all_batches"] = self.service.repository.list_batches(include_depleted=True)
             self._render(_locations(snapshot), "Места хранения", notice=notice)
         elif parts.path == "/batches/new":
             self._render(_batch_form(self.service.snapshot()), "Новая партия")
+        elif parts.path == "/batches/edit":
+            batch = self.service.repository.get_batch(query.get("id", ""))
+            if batch is None:
+                self._render(
+                    '<section class="panel empty-state"><strong>Активная партия не найдена</strong>'
+                    '<p>Возможно, она уже списана или удалена.</p>'
+                    '<a class="button button-primary" href="/inventory">Вернуться к запасам</a></section>',
+                    "Партия не найдена",
+                    status=404,
+                )
+                return
+            self._render(_batch_form(self.service.snapshot(), values=batch, batch_id=batch["id"]), "Редактирование партии")
         elif parts.path == "/locations/new":
             self._render(_location_form(), "Новое место")
         else:
@@ -539,6 +614,28 @@ class FreshStockHandler(BaseHTTPRequestHandler):
                     self._render(_batch_form(self.service.snapshot(), str(error), values), "Новая партия", status=400)
                     return
                 self._redirect("/inventory", "Партия добавлена в запасы.")
+            elif path == "/batches/update":
+                batch_id = values.get("batch_id", "")
+                try:
+                    self.service.update_batch(batch_id, values)
+                except ValueError as error:
+                    batch = self.service.repository.get_batch(batch_id)
+                    if batch is None:
+                        self._render(
+                            '<section class="panel empty-state"><strong>Активная партия не найдена</strong>'
+                            '<p>Возможно, она уже списана. Обновите список запасов.</p>'
+                            '<a class="button button-primary" href="/inventory">К запасам</a></section>',
+                            "Партия не найдена",
+                            status=404,
+                        )
+                        return
+                    self._render(
+                        _batch_form(self.service.snapshot(), str(error), values, batch_id),
+                        "Редактирование партии",
+                        status=400,
+                    )
+                    return
+                self._redirect("/inventory", "Изменения партии сохранены.")
             elif path == "/selection":
                 try:
                     plan = self.server.selection_service.recommend(
