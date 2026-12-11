@@ -110,6 +110,7 @@ class InventoryWebTests(unittest.TestCase):
         self.assertIn("Авокадо", response)
         self.assertNotIn("Овсяные хлопья", response)
         for path, expected in (
+            ("/selection", "Подбор продуктов"),
             ("/locations", "Морозилка"),
             ("/batches/new", "Сохранить партию"),
             ("/locations/new", "Добавить место"),
@@ -151,6 +152,28 @@ class InventoryWebTests(unittest.TestCase):
         )
         self.assertEqual(remaining["quantity"], 2)
         self.assertEqual(self.service.snapshot()["activity"][0]["product_name"], "Авокадо")
+
+    def test_selection_route_returns_fefo_plan_without_writing_off(self):
+        avocado = next(
+            option for option in self.server.selection_service.options()
+            if option["product_name"] == "Авокадо"
+        )
+        payload = urlencode({
+            "batch_id": avocado["id"],
+            "quantity": "4",
+        }).encode()
+        request = Request(self.base_url + "/selection", data=payload, method="POST")
+
+        page = self.opener.open(request).read().decode()
+
+        self.assertIn("ПЛАН ПОДБОРА", page)
+        self.assertIn("Не хватает", page)
+        remaining = next(
+            item for item in self.service.repository.list_batches()
+            if item["product_name"] == "Авокадо"
+        )
+        self.assertEqual(remaining["quantity"], 3)
+        self.assertEqual(self.service.snapshot()["activity"], [])
 
 
 if __name__ == "__main__":

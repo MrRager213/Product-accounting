@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date
+import math
 import re
 from uuid import uuid4
 
@@ -21,6 +22,18 @@ WRITE_OFF_REASONS = {
 
 def new_id() -> str:
     return str(uuid4())
+
+
+def positive_quantity(value: float | str, label: str) -> float:
+    try:
+        quantity = float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{label} должно быть числом больше нуля.") from error
+    if not math.isfinite(quantity) or quantity <= 0:
+        raise ValueError(f"{label} должно быть числом больше нуля.")
+    if round(quantity, 6) != quantity:
+        raise ValueError(f"{label} может содержать не более 6 знаков после запятой.")
+    return round(quantity, 6)
 
 
 def parse_date(value: str, label: str) -> date:
@@ -90,15 +103,7 @@ class ProductBatch:
             raise ValueError("Введите название продукта.")
         if len(normalized_name) > 80:
             raise ValueError("Название продукта не должно превышать 80 символов.")
-        try:
-            parsed_quantity = float(quantity)
-        except (TypeError, ValueError) as error:
-            raise ValueError("Количество должно быть числом больше нуля.") from error
-        if not 0 < parsed_quantity < float("inf"):
-            raise ValueError("Количество должно быть числом больше нуля.")
-        if round(parsed_quantity, 6) != parsed_quantity:
-            raise ValueError("Количество может содержать не более 6 знаков после запятой.")
-        parsed_quantity = round(parsed_quantity, 6)
+        parsed_quantity = positive_quantity(quantity, "Количество")
         received = parse_date(received_at, "Дата поступления")
         expires = parse_date(expires_at, "Срок годности")
         if expires < received:

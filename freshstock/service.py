@@ -7,6 +7,7 @@ from freshstock.domain import (
     ProductBatch,
     StorageLocation,
     new_id,
+    positive_quantity,
 )
 
 
@@ -53,15 +54,7 @@ class InventoryService:
         return batch
 
     def write_off(self, batch_id, quantity, reason):
-        try:
-            amount = float(quantity)
-        except (TypeError, ValueError) as error:
-            raise ValueError("Количество для списания должно быть числом больше нуля.") from error
-        if not 0 < amount < float("inf"):
-            raise ValueError("Количество для списания должно быть числом больше нуля.")
-        if round(amount, 6) != amount:
-            raise ValueError("Количество для списания может содержать не более 6 знаков после запятой.")
-        amount = round(amount, 6)
+        amount = positive_quantity(quantity, "Количество для списания")
         if reason not in WRITE_OFF_REASONS:
             raise ValueError("Выберите причину списания.")
         self.repository.write_off(batch_id, amount, reason, new_id())

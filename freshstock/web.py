@@ -6,6 +6,7 @@ from string import Template
 from urllib.parse import parse_qs, quote, urlsplit
 
 from freshstock.domain import LOCATION_TYPES, WRITE_OFF_REASONS, expiry_status
+from freshstock.selection import ProductSelectionService
 
 
 def _e(value) -> str:
@@ -205,6 +206,105 @@ def _inventory(snapshot, query=None, error=""):
     )
 
 
+def _selection(snapshot, selection_service, selected_item="", quantity="1", plan=None, error=""):
+    options = selection_service.options()
+    option_ids = {option["id"] for option in options}
+    if selected_item not in option_ids:
+        selected_item = options[0]["id"] if options else ""
+    option_html = "".join(
+        f'<option value="{_e(option["id"])}" {"selected" if option["id"] == selected_item else ""}>'
+        f'{_e(option["product_name"])} · {_e(option["unit"])} · доступно {_quantity(option["available_quantity"])}'
+        f'</option>'
+        for option in options
+    )
+    if options:
+        product_field = (
+            '<label class="field-label">Продукт и единица измерения'
+            f'<select name="batch_id" required>{option_html}</select></label>'
+            '<label class="field-label">Сколько нужно<input type="number" name="quantity" min="0.01" '
+            f'step="0.01" value="{_e(quantity)}" required></label>'
+            '<button class="button button-primary" type="submit">Подобрать партии <span>→</span></button>'
+        )
+    else:
+        product_field = (
+            '<p class="selection-no-products">Нет доступных партий с неистёкшим сроком годности. '
+            'Добавьте подходящую партию в разделе «Запасы».</p>'
+        )
+
+    error_html = f'<p class="form-error page-error" role="alert">{_e(error)}</p>' if error else ""
+    plan_html = ""
+    if plan:
+        allocation_rows = "".join(
+            '<div class="allocation-row">'
+            f'<span class="allocation-index">{index}</span>'
+            f'<div class="allocation-copy"><strong>{_e(allocation.batch["location_name"])}</strong>'
+            f'<small>Годен до {_e(allocation.batch["expires_at"])}</small></div>'
+            f'<span class="allocation-quantity">{_quantity(allocation.quantity)} {_e(plan.unit)}</span>'
+            f'{_status(allocation.batch)}</div>'
+            for index, allocation in enumerate(plan.allocations, start=1)
+        )
+        if plan.shortage:
+            outcome = (
+                f'<p class="selection-warning">Не хватает {_quantity(plan.shortage)} {_e(plan.unit)}. '
+                f'В доступных партиях есть {_quantity(plan.available_quantity)} {_e(plan.unit)}.</p>'
+            )
+        else:
+            outcome = (
+                f'<p class="selection-success">Достаточно продукта: подобрано '
+                f'{_quantity(plan.requested_quantity)} {_e(plan.unit)}.</p>'
+            )
+        plan_html = (
+            '<section class="panel selection-plan"><div class="panel-heading"><div>'
+            f'<p class="eyebrow">ПЛАН ПОДБОРА</p><h2>{_e(plan.product_name)}</h2>'
+            f'<p>Нужно {_quantity(plan.requested_quantity)} {_e(plan.unit)} · доступно '
+            f'{_quantity(plan.available_quantity)} {_e(plan.unit)}</p></div></div>'
+            f'{outcome}<div class="allocation-list">{allocation_rows}</div>'
+            '<p class="selection-disclaimer">Это рекомендация: остатки не изменены. '
+            'После фактического использования спишите количество в разделе «Запасы».</p></section>'
+        )
+
+    soon = sorted(
+        (
+            option for option in options
+            if expiry_status(option["expires_at"])[1] <= 7
+        ),
+        key=lambda option: option["expires_at"],
+    )[:5]
+    soon_html = "".join(
+        '<div class="expiry-row">'
+        f'<span class="product-avatar avatar-yellow">{_e(option["product_name"][:1].upper())}</span>'
+        f'<div class="expiry-product"><strong>{_e(option["product_name"])}</strong>'
+        f'<small>{_e(option["location_name"])} · {expiry_status(option["expires_at"])[2]}</small></div>'
+        f'<span class="expiry-amount">{_quantity(option["available_quantity"])} {_e(option["unit"])}</span>'
+        f'<a class="text-button" href="/selection?item={quote(option["id"])}">Подобрать</a></div>'
+        for option in soon
+    ) or '<div class="empty-inline"><span class="success-dot">✓</span><span><strong>Срочных партий нет</strong><small>Пока все пригодные продукты хранятся с запасом по сроку.</small></span></div>'
+
+    return (
+        _page_heading(
+            "ПЛАНИРОВАНИЕ ИСПОЛЬЗОВАНИЯ",
+            "Подбор продуктов",
+            "Выберите продукт — система распределит нужное количество по партиям с ближайшим сроком.",
+        )
+        + error_html
+        + '<div class="selection-layout"><section class="panel selection-form-panel">'
+        + '<div class="panel-heading"><div><h2>Что нужно для блюда?</h2>'
+        + '<p>Сначала предложим партию, которая испортится раньше.</p></div><span class="selection-spark">✳</span></div>'
+        + f'<form method="post" action="/selection">{product_field}</form>'
+        + '<p class="selection-note">Просроченные партии автоматически исключаются из подбора. '
+        + 'Партии с сегодняшним сроком годности ещё доступны для использования.</p></section>'
+        + '<aside class="panel selection-info"><span class="info-icon">↗</span><h2>Правило FEFO</h2>'
+        + '<p><strong>First Expired, First Out</strong> — в первую очередь используем продукты, '
+        + 'у которых раньше истекает срок годности.</p><div class="selection-info-line">'
+        + '<span>1</span><span>Берём партию с ближайшим сроком</span></div><div class="selection-info-line">'
+        + '<span>2</span><span>При необходимости добавляем следующую</span></div></aside></div>'
+        + plan_html
+        + '<section class="panel selection-soon"><div class="panel-heading"><div><h2>Лучше использовать скоро</h2>'
+        + '<p>Подходящие продукты со сроком годности в ближайшие 7 дней</p></div></div>'
+        + soon_html + '</section>'
+    )
+
+
 def _locations(snapshot, error=""):
     type_icons = {"refrigerator": "▥", "freezer": "❄", "pantry": "▤", "other": "⌂"}
     cards = []
@@ -316,6 +416,7 @@ BASE_TEMPLATE = Template("""<!doctype html>
 <div class="workspace-label">УПРАВЛЕНИЕ</div><nav class="main-nav" aria-label="Основная навигация">
 <a class="nav-link $overview_active" href="/"><span class="nav-icon">⌂</span>Обзор</a>
 <a class="nav-link $inventory_active" href="/inventory"><span class="nav-icon">▤</span>Запасы<span class="nav-count">$batch_count</span></a>
+<a class="nav-link $selection_active" href="/selection"><span class="nav-icon">✳</span>Подбор</a>
 <a class="nav-link $locations_active" href="/locations"><span class="nav-icon">▦</span>Хранение</a></nav>
 <div class="sidebar-bottom"><div class="sidebar-tip"><span class="tip-icon">✳</span><strong>Меньше потерь</strong><p>Следите за сроками, чтобы продукты использовались вовремя.</p></div>
 <div class="profile"><div class="avatar">Д</div><div><strong>Домашняя кухня</strong><small>Личный склад</small></div><span class="profile-dots">···</span></div></div></aside>
@@ -341,6 +442,7 @@ class FreshStockHandler(BaseHTTPRequestHandler):
             title=_e(title),
             overview_active="active" if title == "Обзор" else "",
             inventory_active="active" if title == "Запасы" else "",
+            selection_active="active" if title == "Подбор" else "",
             locations_active="active" if title in ("Хранение", "Места хранения") else "",
             batch_count=len(snapshot["batches"]),
             today=_e(date.today().strftime("%d.%m.%Y")),
@@ -385,6 +487,16 @@ class FreshStockHandler(BaseHTTPRequestHandler):
             self._render(_overview(snapshot), "Обзор", notice=notice)
         elif parts.path == "/inventory":
             self._render(_inventory(self.service.snapshot(), query), "Запасы", notice=notice)
+        elif parts.path == "/selection":
+            self._render(
+                _selection(
+                    self.service.snapshot(),
+                    self.server.selection_service,
+                    selected_item=query.get("item", ""),
+                ),
+                "Подбор",
+                notice=notice,
+            )
         elif parts.path == "/locations":
             snapshot = self.service.snapshot()
             snapshot["all_batches"] = self.service.repository.list_batches(include_depleted=True)
@@ -427,6 +539,35 @@ class FreshStockHandler(BaseHTTPRequestHandler):
                     self._render(_batch_form(self.service.snapshot(), str(error), values), "Новая партия", status=400)
                     return
                 self._redirect("/inventory", "Партия добавлена в запасы.")
+            elif path == "/selection":
+                try:
+                    plan = self.server.selection_service.recommend(
+                        values.get("batch_id", ""),
+                        values.get("quantity", ""),
+                    )
+                except ValueError as error:
+                    self._render(
+                        _selection(
+                            self.service.snapshot(),
+                            self.server.selection_service,
+                            selected_item=values.get("batch_id", ""),
+                            quantity=values.get("quantity", ""),
+                            error=str(error),
+                        ),
+                        "Подбор",
+                        status=400,
+                    )
+                    return
+                self._render(
+                    _selection(
+                        self.service.snapshot(),
+                        self.server.selection_service,
+                        selected_item=values.get("batch_id", ""),
+                        quantity=values.get("quantity", ""),
+                        plan=plan,
+                    ),
+                    "Подбор",
+                )
             elif path == "/write-off":
                 try:
                     self.service.write_off(
@@ -455,5 +596,6 @@ class FreshStockHandler(BaseHTTPRequestHandler):
 def create_server(address, service, project_root):
     server = ThreadingHTTPServer(address, FreshStockHandler)
     server.service = service
+    server.selection_service = ProductSelectionService(service.repository)
     server.project_root = Path(project_root)
     return server
